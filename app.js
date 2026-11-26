@@ -225,8 +225,9 @@
   var Api = {
     raw: function (action, payload, requestId) {
       var ctl = window.AbortController ? new AbortController() : null;
-      var timer = setTimeout(function () { if (ctl) ctl.abort(); }, C.REQUEST_TIMEOUT_MS || 30000);
-      var body = JSON.stringify({ action: action, idToken: Auth.token(), requestId: requestId, payload: payload || {} });
+      var diagnostics = action === 'login.diagnostics';
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); }, diagnostics ? 5000 : (C.REQUEST_TIMEOUT_MS || 30000));
+      var body = JSON.stringify({ action: action, idToken: diagnostics ? undefined : Auth.token(), requestId: requestId, payload: payload || {} });
       // ไม่ตั้ง Content-Type เอง → เบราว์เซอร์ใช้ text/plain = ไม่มี CORS preflight (Apps Script รองรับ)
       return fetch(C.API_URL, { method: 'POST', body: body, redirect: 'follow', signal: ctl ? ctl.signal : undefined, cache: 'no-store' })
         .then(function (res) { return res.text(); })
@@ -234,7 +235,7 @@
           clearTimeout(timer);
           var json;
           try { json = JSON.parse(text); } catch (e) { throw appErr('BAD_RESPONSE', _t('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง'), null, { network: true }); }
-          if (!json.ok) throw appErr(json.error.code, I18N.err(json.error.code, json.error.message), json.error.details, { serverMessage: json.error.message });
+          if (!json.ok) throw appErr(json.error.code, I18N.err(json.error.code, json.error.message), json.error.details, { serverMessage: json.error.message, support: json.support });
           return json;
         }, function (err) {
           clearTimeout(timer);
@@ -2905,6 +2906,38 @@
     append(root, reset, status);
   }
 
+  function appendLoginDiagnostics(root, error, attemptedAt) {
+    var label = _t('ข้อมูลแจ้งแอดมิน');
+    var details = el('textarea', { readOnly: true, rows: 4, 'aria-label': label, style: 'width:100%;white-space:pre-wrap' });
+    var status = el('p', { class: 'small', role: 'status' });
+    function show(support) {
+      support = support || {};
+      details.value = [
+        _t('เวลา (UTC)') + ': ' + attemptedAt,
+        _t('IP ที่เซิร์ฟเวอร์เห็น') + ': ' + (support.ip || _t('ไม่ทราบ')),
+        _t('รหัสข้อผิดพลาด') + ': ' + ((error && error.code) || 'LOGIN_ERROR'),
+        _t('รหัสอ้างอิง') + ': ' + (support.reference || _t('ไม่ทราบ'))
+      ].join('\n');
+    }
+    function selectDetails() {
+      details.focus();
+      details.select();
+      status.textContent = _t('เลือกข้อความแล้ว กรุณาคัดลอกด้วยตนเอง');
+    }
+    var copy = el('button', { type: 'button', class: 'btn btn-outline btn-block', onclick: function () {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return selectDetails();
+      navigator.clipboard.writeText(details.value).then(function () {
+        status.textContent = _t('คัดลอกแล้ว');
+      }, selectDetails);
+    } }, _t('คัดลอกข้อมูลแจ้งแอดมิน'));
+    append(root, el('div', { class: 'card', style: 'width:100%;text-align:start' },
+      el('div', { class: 'small muted' }, label), details, copy, status));
+    show(error && error.support);
+    if (!(error && error.support)) {
+      Api.raw('login.diagnostics', {}).then(function (result) { show(result.data); }).catch(function () {});
+    }
+  }
+
   function boot() {
     var app = $('#app');
     State.user = null; State.perms = {}; State.settings = {}; State.channels = []; State.app = {};
@@ -2912,6 +2945,7 @@
       viewMessage(app, { title: _t('ยังไม่ได้ตั้งค่าการเชื่อมต่อ'), message: _t('ผู้ดูแลระบบต้องแก้ไฟล์ config.js ใส่ LIFF_ID และ API_URL ก่อนใช้งาน (ดูคู่มือติดตั้ง ขั้นตอนที่ 7)'), kind: 'error' });
       return;
     }
+    var attemptedAt = new Date().toISOString();
     Auth.init().then(function () {
       var identity = liff.getDecodedIDToken();
       if (!identity || !identity.sub) throw appErr('AUTH_EXPIRED', _t('ไม่สามารถยืนยันบัญชี LINE ได้'));
@@ -2930,11 +2964,12 @@
     }).catch(function (e) {
       if (e && e.code === 'USER_PENDING') {
         viewMessage(app, { title: _t('รอผู้ดูแลอนุมัติ'), message: _t('ระบบลงทะเบียนชื่อ LINE ของคุณ') + (e.details && e.details.name ? ' (' + e.details.name + ')' : '') + _t(' แล้ว\nกรุณาแจ้งผู้ดูแลระบบให้อนุมัติในเมนู ตั้งค่าระบบ > พนักงาน'), code: e.details && e.details.userId, codeLabel: _t('รหัสผู้ใช้ LINE ของคุณ'), pending: true });
-        appendLoginReset(app);
-        return;
+      } else {
+        viewMessage(app, { title: e && e.code === 'USER_BLOCKED' ? 'บัญชีไม่ได้รับอนุญาต' : _t('เปิดระบบไม่สำเร็จ'), message: (e && e.message) || String(e), kind: 'error' });
       }
-      viewMessage(app, { title: e && e.code === 'USER_BLOCKED' ? 'บัญชีไม่ได้รับอนุญาต' : _t('เปิดระบบไม่สำเร็จ'), message: (e && e.message) || String(e), kind: 'error' });
-      appendLoginReset(app);
+      var panel = app.firstElementChild;
+      appendLoginReset(panel);
+      appendLoginDiagnostics(panel, e, e && e.support && e.support.timestamp || attemptedAt);
     });
   }
 

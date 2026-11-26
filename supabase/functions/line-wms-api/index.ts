@@ -43,6 +43,14 @@ function response(body: unknown, status: number, origin: string | null): Respons
   });
 }
 
+function loginDiagnostics(req: Request, errorCode?: string) {
+  const reference = crypto.randomUUID();
+  const timestamp = new Date().toISOString();
+  const ip = req.headers.get("cf-connecting-ip") || null;
+  console.info(JSON.stringify({ event: "wms_login_diagnostics", reference, errorCode }));
+  return { reference, timestamp, ip };
+}
+
 class ApiError extends Error {
   code: string;
   details: unknown;
@@ -878,14 +886,16 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(origin) });
   if (req.method !== "POST") return response({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "ใช้ POST เท่านั้น" } }, 405, origin);
 
+  let action = "";
   try {
     const rawBody = await req.text();
     const body = JSON.parse(rawBody || "{}");
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new ApiError("BAD_REQUEST", "รูปแบบคำขอไม่ถูกต้อง");
     }
-    const action = String(body.action || "");
+    action = String(body.action || "");
     if (action === "health") return response({ ok: true, data: { app: APP_NAME, backend: "supabase", ready: true } }, 200, origin);
+    if (action === "login.diagnostics") return response({ ok: true, data: loginDiagnostics(req) }, 200, origin);
     const db = serviceClient();
     const claims = await verifyLineIdToken(body.idToken);
     const user = await getOrRegisterUser(db, claims);
@@ -914,10 +924,12 @@ Deno.serve(async (req: Request) => {
     const data=await readAction(db,action,payload,user);
     return response({ ok: true, data, replay: false }, 200, origin);
   } catch (err) {
+    const code = err instanceof ApiError ? err.code : "SERVER_ERROR";
+    const support = action === "bootstrap" ? loginDiagnostics(req, code) : undefined;
     if (err instanceof ApiError) {
-      return response({ ok: false, error: { code: err.code, message: err.message, details: err.details } }, err.status, origin);
+      return response({ ok: false, error: { code, message: err.message, details: err.details }, support }, err.status, origin);
     }
     console.error("line-wms-api failure", err instanceof Error ? err.message : "unknown error");
-    return response({ ok: false, error: { code: "SERVER_ERROR", message: "เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่" } }, 500, origin);
+    return response({ ok: false, error: { code, message: "เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่" }, support }, 500, origin);
   }
 });
