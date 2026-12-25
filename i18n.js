@@ -747,6 +747,8 @@
     ['ยกยอดมา', 'Opening balance', '期初结转'],
     ['ยอดยกมา', 'Opening balance', '期初结转'],
     /* การเงิน: ตารางออเดอร์ */
+    ['ซ้ำกับช่องทาง', 'Duplicate of channel', '与此渠道重复'],
+    ['ออเดอร์นี้เคยนำเข้าในช่องทางอื่นแล้ว นำเข้าซ้ำไม่ได้', 'This order was already imported under another channel', '此订单已在其他渠道导入'],
     ['รายจ่ายอื่น', 'Other expenses', '其他支出'],
     ['ต้นทุนสินค้ารวม (บาท)', 'Total product cost (THB)', '商品成本合计（泰铢）'],
     ['รายจ่ายอื่นรวม (บาท)', 'Total other expenses (THB)', '其他支出合计（泰铢）'],

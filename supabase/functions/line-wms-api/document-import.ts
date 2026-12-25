@@ -27,7 +27,7 @@ export async function documentImport(db: any, action: string, p: Row, user: Row)
  if(action==='documents.commit') {
    if(!/^[0-9a-f-]{36}$/i.test(String(p.batchId))) throw new Error('INVALID_BATCH');
    const result=await db.rpc('wms_commit_document_import',{p_batch:p.batchId,p_user:user.id,p_name:user.name,p_choices:p.choices});
-   if(result.error) { const known=['IMPORT_DUPLICATE','IMPORT_STALE','FINANCE_EXISTS','LEGACY_OVERLAP','TRACKING_CONFLICT','HISTORICAL_CONFIRM_REQUIRED','IMPORT_REVIEW_REQUIRED','DUPLICATE_ORDER','LINK_CONFLICT']; throw new Error(known.find(k=>result.error.message?.includes(k))||'IMPORT_COMMIT_FAILED'); }
+   if(result.error) { const known=['IMPORT_DUPLICATE','IMPORT_STALE','FINANCE_EXISTS','LEGACY_OVERLAP','TRACKING_CONFLICT','HISTORICAL_CONFIRM_REQUIRED','IMPORT_REVIEW_REQUIRED','DUPLICATE_ORDER','LINK_CONFLICT','OTHER_CHANNEL']; throw new Error(known.find(k=>result.error.message?.includes(k))||'IMPORT_COMMIT_FAILED'); }
    return result.data;
  }
  if(action!=='documents.preview') throw new Error('UNKNOWN_ACTION');
@@ -54,8 +54,12 @@ export async function documentImport(db: any, action: string, p: Row, user: Row)
  const orders:Row[]=[...byOrder.values()];
  const finances:Row[]=[];
  const financeIds=[...new Set([...identifiers,...orders.map((o:Row)=>o.external_order_id)])];
- for(let start=0;start<financeIds.length;start+=80){finances.push(...check(await db.from('fin_orders').select('internal_order_id,external_order_id,sale_price,received_amount,received_date').eq('channel_id',channelId).in('external_order_id',financeIds.slice(start,start+80))));}
- const prior=check(await db.from('document_import_entries').select('kind,entry_key,external_order_id,internal_order_id,event_date,amount,details').eq('channel_id',channelId).in('external_order_id',sourceRows.map((r:Row)=>r.orderNo)));
+ for(let start=0;start<financeIds.length;start+=80){finances.push(...check(await db.from('fin_orders').select('internal_order_id,external_order_id,sale_price,received_amount,received_date').in('external_order_id',financeIds.slice(start,start+80))));}
+ const imported=check(await db.from('document_import_entries').select('channel_id,kind,entry_key,external_order_id,internal_order_id,event_date,amount,details').in('external_order_id',sourceRows.map((r:Row)=>r.orderNo)));
+ // The same file may have been imported under another Shopee channel: it must not count twice.
+ const prior=imported.filter((e:Row)=>e.channel_id===channelId),elsewhere=imported.filter((e:Row)=>e.channel_id!==channelId);
+ const otherIds=[...new Set(elsewhere.map((e:Row)=>e.channel_id))];
+ const otherNames=otherIds.length?check(await db.from('channels').select('channel_id,channel_name').in('channel_id',otherIds)):[];
  // Orders linked by hand keep their WMS number, so they cannot be found by order number.
  const linkedIds=[...new Set(prior.map((e:Row)=>e.internal_order_id).filter((x:any)=>x&&!byOrder.has(x)))];
  const linkedOrders:Row[]=[];
@@ -71,17 +75,20 @@ export async function documentImport(db: any, action: string, p: Row, user: Row)
    const linkedId=prior.find((e:Row)=>e.external_order_id===r.orderNo&&e.internal_order_id)?.internal_order_id;
    const linked=linkedId?[...orders,...linkedOrders].find((x:Row)=>x.internal_order_id===linkedId&&x.external_order_id!==r.orderNo):null;
    const o=linked||(live.length===1?live[0]:null);
-   const finance=finances.find((f:Row)=>f.external_order_id===r.orderNo||o&&f.internal_order_id===o.internal_order_id);
+   const finance=finances.find((f:Row)=>f.external_order_id===r.orderNo||r.trackingNo&&f.external_order_id===r.trackingNo||o&&f.internal_order_id===o.internal_order_id);
    let status=live.length>1?'AMBIGUOUS':o?(o.external_order_id===r.orderNo?'MATCHED':'TRACKING_CANDIDATE'):candidates.length?'CANCELLED':'NOT_FOUND';
    if(linked)status=linked.order_status==='CANCELLED'?'CANCELLED':'LINKED';
    else if(o&&owners.some((e:Row)=>e.internal_order_id===o.internal_order_id&&e.external_order_id!==r.orderNo))status='LINK_CONFLICT';
    if(o?.tracking_number&&r.trackingNo&&o.tracking_number!==r.trackingNo)status='TRACKING_CONFLICT';
+   const other=elsewhere.find((e:Row)=>e.kind===r.type&&e.entry_key===r.entryKey);
    const same=prior.find((e:Row)=>e.kind===r.type&&e.entry_key===r.entryKey);
    if(same){const changed=r.details&&(!same.details||r.type==='orders'&&!same.details.cancelled&&same.details.shopeeStatus!==r.details.shopeeStatus);
      status=changed&&Number(same.amount)===r.value&&same.event_date===r.date?'DETAIL_UPDATE':'DUPLICATE';}
+   else if(other)status='OTHER_CHANNEL';
    else if(finance)status='FINANCE_EXISTS';
    else if(legacy.some((l:Row)=>l.month_start===r.date.slice(0,7)+'-01'))status='LEGACY_OVERLAP';
-   return {...r,status,internalOrderId:o?.internal_order_id||null,existingOrderNo:o?.external_order_id||null,existingFinance:finance||null};
+   return {...r,status,internalOrderId:o?.internal_order_id||null,existingOrderNo:o?.external_order_id||null,existingFinance:finance||null,
+     otherChannel:other?otherNames.find((c:Row)=>c.channel_id===other.channel_id)?.channel_name||other.channel_id:null};
  });
  const batchId=crypto.randomUUID(); check(await db.from('document_import_batches').insert({id:batchId,channel_id:channelId,created_by:user.id,rows_json:reviewed}));
  return {batchId,items:reviewed};

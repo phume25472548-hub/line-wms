@@ -66,7 +66,7 @@
   }
   function mount(root, api) {
     var data = [], revision = 0, batchId=null;
-    var labels={LINKED:'ผูกไว้แล้วในเมนูการเงิน',DETAIL_UPDATE:'เคยนำเข้าแล้ว เติมรายละเอียดได้ (ยอดไม่เปลี่ยน)',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์อื่นแล้ว',MATCHED:'เลขออเดอร์ตรงกัน',TRACKING_CANDIDATE:'อาจกรอกเลขพัสดุแทนเลขออเดอร์',NOT_FOUND:'ไม่พบออเดอร์',AMBIGUOUS:'พบหลายออเดอร์ ต้องตรวจ',CANCELLED:'ออเดอร์ถูกยกเลิก',DUPLICATE:'เคยนำเข้าแล้ว',FINANCE_EXISTS:'มีการเงินเดิมแล้ว ต้องตรวจ',LEGACY_OVERLAP:'มียอดสรุปเดือนนี้แล้ว ต้องตรวจ',TRACKING_CONFLICT:'เลขพัสดุไม่ตรงข้อมูลเดิม'};
+    var labels={LINKED:'ผูกไว้แล้วในเมนูการเงิน',DETAIL_UPDATE:'เคยนำเข้าแล้ว เติมรายละเอียดได้ (ยอดไม่เปลี่ยน)',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์อื่นแล้ว',MATCHED:'เลขออเดอร์ตรงกัน',TRACKING_CANDIDATE:'อาจกรอกเลขพัสดุแทนเลขออเดอร์',NOT_FOUND:'ไม่พบออเดอร์',AMBIGUOUS:'พบหลายออเดอร์ ต้องตรวจ',CANCELLED:'ออเดอร์ถูกยกเลิก',DUPLICATE:'เคยนำเข้าแล้ว',OTHER_CHANNEL:'ซ้ำกับช่องทาง',FINANCE_EXISTS:'มีการเงินเดิมแล้ว ต้องตรวจ',LEGACY_OVERLAP:'มียอดสรุปเดือนนี้แล้ว ต้องตรวจ',TRACKING_CONFLICT:'เลขพัสดุไม่ตรงข้อมูลเดิม'};
     var card = node('div'); card.className = 'card';
     card.appendChild(node('h2', '1. เลือกเอกสาร Shopee'));
     card.appendChild(node('p', 'เลือกไฟล์ออเดอร์และรายรับพร้อมกันได้ เลขออเดอร์ใช้จับคู่ ยอดขายอิงวันที่สั่งซื้อ ยอดรับสุทธิอิงวันที่โอน เลือกเฉพาะรายการที่ตรวจแล้วก่อนยืนยัน'));
@@ -100,7 +100,7 @@
         list.forEach(function (r) { var tr=node('tr'),td=node('td'),box=node('input'); box.type='checkbox';box.checked=!!r.selected;box.disabled=!batchId||!selectable(r);box.setAttribute('aria-label','เลือก '+r.orderNo+' '+type);
           box.onchange=function(){if(box.checked&&r.status==='TRACKING_CANDIDATE'&&!window.confirm('ยืนยันแก้เลขออเดอร์เดิม '+r.existingOrderNo+' เป็น '+r.orderNo+' และเก็บเลขเดิมเป็นเลขพัสดุเมื่อบันทึก?')){box.checked=false;return;}
             if(box.checked&&r.status==='NOT_FOUND'&&!window.confirm('ยืนยันนำเข้าเป็นยอดย้อนหลังที่ยังไม่ผูกออเดอร์ โดยไม่มีการตัดสต็อก?')){box.checked=false;return;}r.selected=box.checked;updateConfirm();}; td.appendChild(box);tr.appendChild(td);
-          [r.date,r.orderNo,r.trackingNo||'—',r.value.toFixed(2),(labels[r.status]||'รอตรวจ')+(r.details&&r.details.cancelled?' · ยกเลิกใน Shopee ไม่นับเป็นยอดขาย':'')+(r.existingFinance?' · รับเดิม '+Number(r.existingFinance.received_amount).toFixed(2):'')].forEach(function(v){tr.appendChild(node('td',v));});table.appendChild(tr);
+          [r.date,r.orderNo,r.trackingNo||'—',r.value.toFixed(2),(r.status==='OTHER_CHANNEL'?(api.t||String)(labels.OTHER_CHANNEL)+(r.otherChannel?': '+r.otherChannel:''):labels[r.status]||'รอตรวจ')+(r.details&&r.details.cancelled?' · ยกเลิกใน Shopee ไม่นับเป็นยอดขาย':'')+(r.existingFinance?' · รับเดิม '+Number(r.existingFinance.received_amount).toFixed(2):'')].forEach(function(v){tr.appendChild(node('td',v));});table.appendChild(tr);
         });
         wrap.appendChild(table); c.appendChild(wrap); output.appendChild(c);
       });

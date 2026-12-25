@@ -689,11 +689,14 @@ async function writeAction(db: ReturnType<typeof serviceClient>, action: string,
     const feeAmount=round(sale-received),profit=round(received-costAmount),marginPct=sale>0?round(profit/sale*100):0;
     const costDetail=lines.map((line)=>`${line.sku} ${line.qty}x${n(line.unitCost).toFixed(2)}`).join("; ").slice(0,2000);
     const beforeRead=await db.from("fin_orders").select("*").eq("internal_order_id",internalOrderId).maybeSingle();
-    const imported=await db.from('document_import_entries').select('id').eq('channel_id',order.channel_id).eq('external_order_id',order.external_order_id).limit(1);
-    if(imported.error)throw new ApiError('DATABASE_ERROR','ตรวจรายการนำเข้าไม่สำเร็จ',500);
+    // The order may have been recorded under its tracking number, or its file imported under another channel.
+    const numbers=[order.external_order_id,order.tracking_number].filter(Boolean);
+    const imported=await db.from('document_import_entries').select('id').in('external_order_id',numbers).limit(1);
+    const byTracking=await db.from('document_import_entries').select('id').in('tracking_number',numbers).limit(1);
+    if(imported.error||byTracking.error)throw new ApiError('DATABASE_ERROR','ตรวจรายการนำเข้าไม่สำเร็จ',500);
     const linked=await db.from('document_import_entries').select('id').eq('internal_order_id',internalOrderId).limit(1);
     if(linked.error)throw new ApiError('DATABASE_ERROR','ตรวจรายการนำเข้าไม่สำเร็จ',500);
-    if(imported.data?.length||linked.data?.length)throw new ApiError('IMPORT_DUPLICATE','ออเดอร์นี้มียอดจากเอกสารนำเข้าแล้ว กรุณาตรวจประวัติการนำเข้า');
+    if(imported.data?.length||byTracking.data?.length||linked.data?.length)throw new ApiError('IMPORT_DUPLICATE','ออเดอร์นี้มียอดจากเอกสารนำเข้าแล้ว กรุณาตรวจประวัติการนำเข้า');
     if(beforeRead.error)throw new ApiError("DATABASE_ERROR","อ่านข้อมูลการเงินเดิมไม่สำเร็จ",500);
     const before=beforeRead.data;
     const finFields={channel_id:order.channel_id,external_order_id:order.external_order_id,sale_price:sale,received_amount:received,
@@ -923,7 +926,7 @@ Deno.serve(async (req: Request) => {
       try { return response({ok:true,data:await documentImport(db,action,payload,user)},200,origin); }
       catch(e) {
         const raw=e instanceof Error?e.message:'IMPORT_ERROR';
-        const messages:Record<string,string>={FORBIDDEN:'เฉพาะผู้ดูแลระบบเท่านั้น',IMPORT_DUPLICATE:'รายการนี้เคยนำเข้าแล้ว กรุณาตรวจจับคู่ใหม่',IMPORT_STALE:'ข้อมูลออเดอร์เปลี่ยนไป กรุณาตรวจจับคู่ใหม่',FINANCE_EXISTS:'ออเดอร์นี้มียอดการเงินเดิมแล้ว ต้องตรวจยอดก่อนนำเข้า',LEGACY_OVERLAP:'มียอดสรุปเดิมในเดือนนี้ กรุณาตรวจยอดซ้ำก่อน',TRACKING_CONFLICT:'เลขพัสดุขัดแย้งกับข้อมูลเดิม',HISTORICAL_CONFIRM_REQUIRED:'กรุณายืนยันรายการย้อนหลังที่ไม่พบออเดอร์',IMPORT_REVIEW_REQUIRED:'รายการนี้ต้องตรวจสอบก่อนนำเข้า',DUPLICATE_ORDER:'เลขออเดอร์นี้ถูกใช้แล้ว',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์ Shopee อื่นแล้ว',INVALID_DETAILS:'รายละเอียดเงินในรายงานไม่ตรงกับยอดโอน กรุณาตรวจไฟล์',IMPORT_ROW_LIMIT:'รองรับครั้งละ 1–500 รายการ',SELECT_SHOPEE_CHANNEL:'กรุณาเลือกช่องทาง Shopee ที่เปิดใช้งาน',DUPLICATE_SOURCE_ROW:'พบรายการซ้ำในเอกสาร กรุณาตรวจไฟล์',INVALID_DATE:'วันที่ในรายงานไม่ถูกต้อง',INVALID_AMOUNT:'จำนวนเงินในรายงานไม่ถูกต้อง'};
+        const messages:Record<string,string>={FORBIDDEN:'เฉพาะผู้ดูแลระบบเท่านั้น',IMPORT_DUPLICATE:'รายการนี้เคยนำเข้าแล้ว กรุณาตรวจจับคู่ใหม่',IMPORT_STALE:'ข้อมูลออเดอร์เปลี่ยนไป กรุณาตรวจจับคู่ใหม่',FINANCE_EXISTS:'ออเดอร์นี้มียอดการเงินเดิมแล้ว ต้องตรวจยอดก่อนนำเข้า',LEGACY_OVERLAP:'มียอดสรุปเดิมในเดือนนี้ กรุณาตรวจยอดซ้ำก่อน',TRACKING_CONFLICT:'เลขพัสดุขัดแย้งกับข้อมูลเดิม',HISTORICAL_CONFIRM_REQUIRED:'กรุณายืนยันรายการย้อนหลังที่ไม่พบออเดอร์',IMPORT_REVIEW_REQUIRED:'รายการนี้ต้องตรวจสอบก่อนนำเข้า',DUPLICATE_ORDER:'เลขออเดอร์นี้ถูกใช้แล้ว',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์ Shopee อื่นแล้ว',OTHER_CHANNEL:'ออเดอร์นี้เคยนำเข้าในช่องทางอื่นแล้ว นำเข้าซ้ำไม่ได้',INVALID_DETAILS:'รายละเอียดเงินในรายงานไม่ตรงกับยอดโอน กรุณาตรวจไฟล์',IMPORT_ROW_LIMIT:'รองรับครั้งละ 1–500 รายการ',SELECT_SHOPEE_CHANNEL:'กรุณาเลือกช่องทาง Shopee ที่เปิดใช้งาน',DUPLICATE_SOURCE_ROW:'พบรายการซ้ำในเอกสาร กรุณาตรวจไฟล์',INVALID_DATE:'วันที่ในรายงานไม่ถูกต้อง',INVALID_AMOUNT:'จำนวนเงินในรายงานไม่ถูกต้อง'};
         const code=/^[A-Z_]+$/.test(raw)?raw:'IMPORT_ERROR';
         return response({ok:false,error:{code,message:messages[code]||'ตรวจหรือนำเข้าเอกสารไม่สำเร็จ กรุณาลองใหม่'}},code==='FORBIDDEN'?403:400,origin);
       }

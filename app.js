@@ -919,7 +919,10 @@
   /* 3.1 รับสินค้าเข้า / 3.4 ส่งคืนซัพพลายเออร์ / 3.5 ตัดเสีย (หลาย SKU)  */
   /* ================================================================ */
   function viewDocumentImport(app) {
-    window.WmsDocumentImport.mount(page(app, _t('นำเข้าเอกสาร')), {
+    var root = page(app, _t('นำเข้าเอกสาร'));
+    root.classList.add('page-wide');
+    window.WmsDocumentImport.mount(root, {
+      t: _t,
       read: function (action, payload) { return Api.read(action, payload); },
       channels: platformChannels()
     });
