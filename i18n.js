@@ -747,6 +747,13 @@
     ['ยกยอดมา', 'Opening balance', '期初结转'],
     ['ยอดยกมา', 'Opening balance', '期初结转'],
     /* การเงิน: ตารางออเดอร์ */
+    ['รายจ่ายอื่น', 'Other expenses', '其他支出'],
+    ['ต้นทุนสินค้ารวม (บาท)', 'Total product cost (THB)', '商品成本合计（泰铢）'],
+    ['รายจ่ายอื่นรวม (บาท)', 'Total other expenses (THB)', '其他支出合计（泰铢）'],
+    ['ใช้เฉพาะช่วงก่อนเริ่มใช้ WMS หลังจากนั้นระบบหักต้นทุนสินค้าให้เองจากของที่ยิงออก', 'Only for dates before WMS was in use. After that, product cost is deducted automatically from goods sent out', '仅用于 WMS 启用前的日期，之后系统会按出库商品自动扣除成本'],
+    ['ต้นทุนสินค้าคิดอัตโนมัติจากของที่ยิงออกใน WMS ตามเดือนที่ยิงออก โดยใช้ต้นทุนล่าสุดที่กรอกไว้', 'Product cost is calculated from goods sent out in WMS, by dispatch month, at the latest cost entered', '商品成本按 WMS 出库月份自动计算，采用最新填写的成本'],
+    ['รายจ่ายยังไม่ครบ เพราะสินค้าที่ยิงออกเหล่านี้ยังไม่ได้กรอกต้นทุน', 'Expenses are incomplete because these dispatched products have no cost yet', '支出不完整，以下已出库商品尚未填写成本'],
+    ['ระบบหักต้นทุนสินค้าให้อัตโนมัติจากของที่ยิงออกแล้ว ไม่ต้องบันทึกซ้ำ ค่าใช้จ่ายอื่นให้เลือกหมวดอื่น', 'Product cost is already deducted automatically from goods sent out. No need to record it again. Choose another category for other expenses', '系统已按出库商品自动扣除成本，无需重复记录。其他支出请选择其他类别'],
     ['ยังไม่ผูก', 'Not linked', '未关联'],
     ['ก่อนใช้ WMS', 'Before WMS', 'WMS 启用前'],
     ['ออเดอร์นี้เกิดก่อนเริ่มใช้ WMS ไม่ต้องผูก ยอดเงินยังนับตามปกติ', 'Placed before WMS was in use. No link needed; amounts still count', '该订单早于 WMS 启用，无需关联，金额照常计入'],

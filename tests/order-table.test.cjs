@@ -41,6 +41,20 @@ test('trial orders, filters and cash summary',async()=>{const {buildOrderRows,fi
  base.order_trials[0].paid_in_expenses=true;assert.equal(trialExpenses(buildOrderRows(base),'2026-01-01','2027-01-01').length,0,'already in expenses is not counted twice');
  assert.equal(filterOrderRows(rows,{q:'s2'}).total,1);assert.equal(filterOrderRows(rows,{month:'2026-11'}).total,0);assert.equal(filterOrderRows(rows,{limit:1}).truncated,true);});
 
+test('product cost of goods sent out, once and by dispatch month',async()=>{const {buildOrderRows,productCosts}=await load('order-table.ts');
+ const at=(id,x={})=>order(id,'N'+id,{created_at:'2026-11-05T03:00:00Z',...x}),A=(id,q,x={})=>item(id,{quantity:q,...x});
+ const all=data({orders:[at('O1'),at('O2',{created_at:'2026-11-30T18:00:00Z'}),at('O3',{order_status:'CANCELLED'}),at('O4'),at('O5'),at('O6'),at('O7'),at('O8'),at('O9'),at('OLD',{created_at:'2025-12-31T10:00:00Z'})],
+  order_items:[A('O1',2),A('O2',1),A('O3',9),A('O4',3,{returned_qty:3}),A('O5',1,{sku:'X',product_name:'X'}),A('O6',1),A('O7',1),A('O8',1),A('O9',1),A('OLD',5)],
+  fin_orders:[{internal_order_id:'O8',sale_price:200,received_amount:200,cost_amount:100},{internal_order_id:'O9',sale_price:200,received_amount:200,cost_amount:120}],
+  document_import_entries:[entry('orders','NO1',500,{internal_order_id:'O1',event_date:'2026-10-31'}),entry('income','S99',5)],
+  order_trials:[{internal_order_id:'O6',paid_amount:500,goods_returned:true},{internal_order_id:'O7',paid_amount:500,goods_returned:false}]});
+ const r=productCosts(buildOrderRows(all),'2026-01-01','2027-01-01');
+ assert.deepEqual(r.items.map(i=>[i.month,i.name,i.qty,i.amount,i.count]),[['2026-11','A',4,480,3],['2026-11','NO8',1,100,1],['2026-12','A',1,120,1]]);
+ assert.deepEqual(r.missing,[{sku:'X',name:'X',qty:1}]);});
+
+test('the expense form cannot record product cost twice',()=>{const s=fs.readFileSync(path.join(__dirname,'../supabase/functions/line-wms-api/index.ts'),'utf8'),guard=s.indexOf('PRODUCT_COST_AUTO');
+ assert(guard>0&&guard<s.indexOf('.from("expenses").upsert('));const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8'),f=app.slice(app.indexOf('function expenseForm'));assert(f.indexOf("value: 'ขนส่ง'")<f.indexOf("value: 'สินค้าและต้นทุน'"),'product cost is not the default');});
+
 test('only admins, bad amounts rejected',async()=>{const {financeOrders}=await load('order-table.ts');const calls=[],db={rpc:async(...a)=>{calls.push(a);return {data:{},error:null};}};
  await assert.rejects(()=>financeOrders(db,'finance.orders.trial',{on:true,paid:1},{role:'STAFF'},async()=>[]),{orderCode:'FORBIDDEN'});
  for(const paid of ['',null,-1,'x',1.234])await assert.rejects(()=>financeOrders(db,'finance.orders.trial',{on:true,paid},{role:'ADMIN'},async()=>[]),{orderCode:'INVALID_AMOUNT'});

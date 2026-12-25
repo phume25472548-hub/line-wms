@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { documentImport } from './document-import.ts';
 import { productSalesReport } from './product-sales.ts';
-import { buildOrderRows, financeOrders, loadOrderTables, trialExpenses } from './order-table.ts';
+import { buildOrderRows, financeOrders, loadOrderTables, productCosts, trialExpenses } from './order-table.ts';
 
 const LINE_LOGIN_CHANNEL_ID = "2012121135";
 const APP_NAME = "LINE WMS";
@@ -423,8 +423,12 @@ async function readAction(db: ReturnType<typeof serviceClient>, action: string, 
       items.push({month:text(r.event_date).slice(0,7),kind:'income',category:r.kind==='orders'?'Net Sales':'Actual Received',amount:n(r.amount),count:r.kind==='income'&&!trial?1:0,source:'Shopee: '+r.source_name,channelName:channelNames[r.channel_id]||r.channel_id} as any);
       if(r.kind==='income'&&n(r.fee_amount))items.push({month:text(r.event_date).slice(0,7),kind:'expense',category:'Shopee fees',amount:n(r.fee_amount),count:0,source:'Shopee: '+r.source_name,channelName:channelNames[r.channel_id]||r.channel_id} as any);
     }
-    if(trials.size)items.push(...trialExpenses(buildOrderRows(await loadOrderTables((t,key)=>rows(db,t,key))),from,to) as any[]);
-    return { items };
+    const orderRows=buildOrderRows(await loadOrderTables((t,key)=>rows(db,t,key)));
+    items.push(...trialExpenses(orderRows,from,to) as any[]);
+    // Months whose historical totals already hold a product cost are not charged again.
+    const costed=new Set(items.filter((r:Row)=>r.category==='Product Cost').map((r:Row)=>r.month)),costs=productCosts(orderRows,from,to);
+    items.push(...costs.items.filter((r)=>!costed.has(r.month)) as any[]);
+    return { items, missingCost: costs.missing };
   }
   if (action === "finance.order") {
     const all=await need("orders","order_items","products","channels","fin_orders","fin_costs","sales_bills");
@@ -879,6 +883,11 @@ async function expenseAction(db: ReturnType<typeof serviceClient>, action: strin
     if (!category || category.length>60 || !description || description.length>240) throw new ApiError("INVALID_TEXT", "กรุณาระบุหมวดหมู่และรายละเอียด (รายละเอียดไม่เกิน 240 ตัวอักษร)");
     if (!Number.isFinite(amount) || amount<=0 || amount>100000000 || Math.round(amount*100)!==amount*100) throw new ApiError("INVALID_MONEY", "ค่าใช้จ่ายต้องมากกว่า 0 และมีทศนิยมไม่เกิน 2 ตำแหน่ง");
     const now=new Date().toISOString();
+    if (category==="สินค้าและต้นทุน") {
+      const {data:first,error:firstError}=await db.from("orders").select("created_at").order("created_at").limit(1).maybeSingle();
+      if (firstError) throw new ApiError("DATABASE_ERROR","ตรวจสอบค่าใช้จ่ายไม่สำเร็จ",500);
+      if (first && date>=dayInBangkok(new Date(first.created_at))) throw new ApiError("PRODUCT_COST_AUTO","ระบบหักต้นทุนสินค้าให้อัตโนมัติจากของที่ยิงออกแล้ว ไม่ต้องบันทึกซ้ำ ค่าใช้จ่ายอื่นให้เลือกหมวดอื่น");
+    }
     const row={id,expense_date:date,category,subcategory:text(p.subcategory).slice(0,60)||null,description,amount,
       payment_method:text(p.paymentMethod).slice(0,30)||null,vendor:text(p.vendor).slice(0,120)||null,
       reference_no:text(p.referenceNo).slice(0,80)||null,note:text(p.note).slice(0,500)||null,created_by:user.name,created_at:now,updated_at:now};

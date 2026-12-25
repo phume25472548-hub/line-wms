@@ -76,7 +76,7 @@ export function buildOrderRows(all: Record<string, Row[]>): Row[] {
       channelName: channelName[o?.channel_id || g!.channelId] || o?.channel_id || g!.channelId,
       orderNo: g?.orderNo || o!.external_order_id, wmsOrderNo: o?.external_order_id || '',
       manualLink: !!(o && g && g.orderNo !== o.external_order_id), tracking: g?.tracking || o?.tracking_number || '',
-      date,
+      date, shipDate: thaiDay(o?.created_at),
       sale: g?.sale ? r2(num(g.sale.amount)) : fin ? r2(num(fin.sale_price)) : null,
       received, receivedDate: str(income?.event_date || fin?.received_date),
       income: income ? { amount: r2(num(income.amount)), fees: r2(num(income.fee_amount)), details: income.details || null } : null,
@@ -112,6 +112,27 @@ export function filterOrderRows(rows: Row[], p: Row) {
 export function trialExpenses(rows: Row[], from: string, to: string): Row[] {
   return rows.filter((r) => r.trial && !r.trial.inExpenses && r.trial.paid > 0 && r.date >= from && r.date < to)
     .map((r) => ({ month: r.date.slice(0, 7), kind: 'expense', category: 'ออเดอร์ทดลอง', amount: r.trial.paid, count: 1, source: r.orderNo, channelName: r.channelName }));
+}
+
+/** Cost of goods sent out, by the month they left the warehouse. Unknown costs are listed, never guessed. */
+export function productCosts(rows: Row[], from: string, to: string): { items: Row[]; missing: Row[] } {
+  const items = new Map<string, Row>(), missing = new Map<string, Row>();
+  const add = (month: string, key: string, name: string, qty: number, amount: number) => {
+    const k = month + '|' + key, x = items.get(k) || { month, kind: 'expense', category: 'Product Cost', amount: 0, count: 0, auto: true, name, qty: 0 };
+    x.amount = r2(x.amount + amount); x.count++; x.qty += qty; items.set(k, x);
+  };
+  for (const r of rows) {
+    if (!r.internalOrderId || r.orderStatus === 'CANCELLED' || r.trial?.returned || r.shipDate < from || r.shipDate >= to) continue;
+    const month = r.shipDate.slice(0, 7), lines = r.lines.filter((l: Row) => l.qty > 0);
+    const known = r2(lines.reduce((s: number, l: Row) => s + num(l.lineCost), 0));
+    // A manually recorded order keeps the cost saved with it.
+    if (r.source === 'manual' && r.cost !== known) { if (r.cost) add(month, r.key, r.orderNo, lines.reduce((s: number, l: Row) => s + l.qty, 0), r.cost); continue; }
+    for (const l of lines) {
+      if (l.unitCost == null) { const m = missing.get(l.sku) || { sku: l.sku, name: l.name, qty: 0 }; m.qty += l.qty; missing.set(l.sku, m); }
+      else add(month, l.sku, l.name, l.qty, l.lineCost);
+    }
+  }
+  return { items: [...items.values()].sort((a, b) => a.month.localeCompare(b.month) || a.name.localeCompare(b.name)), missing: [...missing.values()] };
 }
 
 /** Table → unique column, so paged reads never skip or repeat a row. */
