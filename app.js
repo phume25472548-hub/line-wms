@@ -1623,11 +1623,11 @@
           var c = annual.byCategory[key]; return el('tr', null, el('td', null, _t(key)), el('td', { class: 'num' }, fmt(c.count)), el('td', { class: 'num' }, money(c.amount)));
         });
         categoryRows.push(totalRow(_t('รวมรายจ่าย'), [fmt(annual.total.expenseEntries), money(annual.total.expense)]));
-        var expenseRows = res[1].items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); }).map(function (e) {
+        var expenseRows = res[1].items.filter(function (e) { return !isShopeeFee(e.category); }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); }).map(function (e) {
           return el('tr', null, el('td', null, e.date || '—'), el('td', null, _t(e.category || 'ไม่ระบุหมวดหมู่')),
             el('td', null, [e.description || '—', e.vendor || ''].filter(Boolean).join(' · ')), el('td', { class: 'num' }, money(e.amount)));
         });
-        res[2].items.filter(function (r) { return r.kind === 'expense'; }).forEach(function (r) {
+        res[2].items.filter(function (r) { return r.kind === 'expense' && !isShopeeFee(r.category); }).forEach(function (r) {
           expenseRows.push(el('tr', null, el('td', null, r.month || '—'), el('td', null, _t(r.category || 'ไม่ระบุหมวดหมู่')),
             el('td', null, r.channelName ? r.channelName + ' · ' + (r.source || '') : _t('ยอดรวมย้อนหลังจาก ZEONWON') + ' · ' + fmt(r.count) + ' ' + _t('รายการ')),
             el('td', { class: 'num' }, money(r.amount))));
