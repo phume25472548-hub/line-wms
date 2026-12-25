@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { documentImport } from './document-import.ts';
 import { productSalesReport } from './product-sales.ts';
+import { buildOrderRows, financeOrders, loadOrderTables, trialExpenses } from './order-table.ts';
 
 const LINE_LOGIN_CHANNEL_ID = "2012121135";
 const APP_NAME = "LINE WMS";
@@ -192,10 +193,11 @@ async function bootstrap(db: ReturnType<typeof serviceClient>, user: { id: strin
 type WmsUser = { id: string; name: string; role: string; picture: string };
 type Row = Record<string, any>;
 
-async function rows(db: ReturnType<typeof serviceClient>, table: string): Promise<Row[]> {
+async function rows(db: ReturnType<typeof serviceClient>, table: string, orderBy = ""): Promise<Row[]> {
   const out: Row[] = [];
   for (let start = 0; ; start += 1000) {
-    const { data, error } = await db.from(table).select("*").range(start, start + 999);
+    const query = db.from(table).select("*");
+    const { data, error } = await (orderBy ? query.order(orderBy) : query).range(start, start + 999);
     if (error) throw new ApiError("DATABASE_ERROR", `อ่านข้อมูล ${table} ไม่สำเร็จ`, 500);
     out.push(...(data || []));
     if (!data || data.length < 1000) return out;
@@ -391,11 +393,12 @@ async function readAction(db: ReturnType<typeof serviceClient>, action: string, 
     return {items,total:pending.length,truncated:pending.length>items.length};
   }
   if (action === "finance.records") {
-    const all=await need("fin_orders","orders","channels"); const orders=keyBy(all.orders,"internal_order_id"), channels=keyBy(all.channels,"channel_id");
+    const all=await need("fin_orders","orders","channels","order_trials"); const orders=keyBy(all.orders,"internal_order_id"), channels=keyBy(all.channels,"channel_id");
+    const trials=new Set(all.order_trials.map((t:Row)=>t.internal_order_id));
     const q=text(p.q).toUpperCase().replace(/\s+/g,""), channel=text(p.channelId).toUpperCase(), from=text(p.dateFrom), to=text(p.dateTo), limit=Math.min(Math.max(n(p.limit)||200,1),500);
     const matched=all.fin_orders.slice().sort((a:Row,b:Row)=>text(b.received_date).localeCompare(text(a.received_date))||text(b.updated_at).localeCompare(text(a.updated_at))).filter((r:Row)=>
       (!channel||r.channel_id===channel)&&(!q||text(r.external_order_id).includes(q)||r.internal_order_id===q)&&(!from||text(r.received_date)>=from)&&(!to||text(r.received_date)<=to)&&(!p.onlyLoss||n(r.profit)<0));
-    const items=matched.slice(0,limit).map((r:Row)=>recordView(r,orders,channels)); return {items,total:matched.length,truncated:matched.length>items.length};
+    const items=matched.slice(0,limit).map((r:Row)=>({...recordView(r,orders,channels),trial:trials.has(r.internal_order_id)})); return {items,total:matched.length,truncated:matched.length>items.length};
   }
   if (action === "finance.legacy.monthly") {
     const year = text(p.year).trim();
@@ -406,17 +409,21 @@ async function readAction(db: ReturnType<typeof serviceClient>, action: string, 
     if (error) throw new ApiError("DATABASE_ERROR", "โหลดสรุปยอดย้อนหลังไม่สำเร็จ", 500);
     const imported:Row[]=[];
     for(let start=0;;start+=1000){
-      const page=await db.from('document_import_entries').select('event_date,kind,amount,fee_amount,source_name,channel_id').gte('event_date',from).lt('event_date',to).order('id').range(start,start+999);
+      const page=await db.from('document_import_entries').select('event_date,kind,amount,fee_amount,source_name,channel_id,internal_order_id,details').gte('event_date',from).lt('event_date',to).order('id').range(start,start+999);
       if(page.error)throw new ApiError('DATABASE_ERROR','โหลดรายการนำเข้าไม่สำเร็จ',500);
       imported.push(...(page.data||[]));if((page.data||[]).length<1000)break;
     }
     const channelNames=Object.fromEntries((await rows(db,'channels')).map((c:Row)=>[c.channel_id,c.channel_name]));
     const items = (data || []).map((r: Row) => ({ month: text(r.month_start).slice(0, 7), kind: r.summary_kind,
       category: r.category, amount: round(n(r.amount)), count: n(r.entry_count), source: r.source_name }));
+    const trials=new Set((await rows(db,'order_trials')).map((t:Row)=>t.internal_order_id));
     for(const r of imported) {
-      items.push({month:text(r.event_date).slice(0,7),kind:'income',category:r.kind==='orders'?'Net Sales':'Actual Received',amount:n(r.amount),count:r.kind==='income'?1:0,source:'Shopee: '+r.source_name,channelName:channelNames[r.channel_id]||r.channel_id} as any);
+      const trial=!!r.internal_order_id&&trials.has(r.internal_order_id);
+      if(r.kind==='orders'&&(trial||r.details?.cancelled))continue;
+      items.push({month:text(r.event_date).slice(0,7),kind:'income',category:r.kind==='orders'?'Net Sales':'Actual Received',amount:n(r.amount),count:r.kind==='income'&&!trial?1:0,source:'Shopee: '+r.source_name,channelName:channelNames[r.channel_id]||r.channel_id} as any);
       if(r.kind==='income'&&n(r.fee_amount))items.push({month:text(r.event_date).slice(0,7),kind:'expense',category:'Shopee fees',amount:n(r.fee_amount),count:0,source:'Shopee: '+r.source_name,channelName:channelNames[r.channel_id]||r.channel_id} as any);
     }
+    if(trials.size)items.push(...trialExpenses(buildOrderRows(await loadOrderTables((t,key)=>rows(db,t,key))),from,to) as any[]);
     return { items };
   }
   if (action === "finance.order") {
@@ -647,7 +654,7 @@ async function writeAction(db: ReturnType<typeof serviceClient>, action: string,
     if(!items?.length)throw new ApiError("ORDER_NOT_FOUND","ออเดอร์นี้ไม่มีรายการสินค้า");
     const {data:channel}=await db.from("channels").select("*").eq("channel_id",order.channel_id).maybeSingle();
     const sale=writeMoney(p.salePrice,"ราคาที่ลูกค้าจ่าย"),received=writeMoney(p.receivedAmount,"เงินที่ได้รับจริง");
-    const receivedDate=text(p.receivedDate)||today;
+    const today=dayInBangkok(),receivedDate=text(p.receivedDate)||today;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(receivedDate)||new Date(`${receivedDate}T00:00:00Z`).toISOString().slice(0,10)!==receivedDate)
       throw new ApiError("INVALID_DATE","วันที่ได้รับเงินไม่ถูกต้อง");
     if(receivedDate>today)throw new ApiError("INVALID_DATE","วันที่ได้รับเงินเป็นวันในอนาคตไม่ได้");
@@ -680,7 +687,9 @@ async function writeAction(db: ReturnType<typeof serviceClient>, action: string,
     const beforeRead=await db.from("fin_orders").select("*").eq("internal_order_id",internalOrderId).maybeSingle();
     const imported=await db.from('document_import_entries').select('id').eq('channel_id',order.channel_id).eq('external_order_id',order.external_order_id).limit(1);
     if(imported.error)throw new ApiError('DATABASE_ERROR','ตรวจรายการนำเข้าไม่สำเร็จ',500);
-    if(imported.data?.length)throw new ApiError('IMPORT_DUPLICATE','ออเดอร์นี้มียอดจากเอกสารนำเข้าแล้ว กรุณาตรวจประวัติการนำเข้า');
+    const linked=await db.from('document_import_entries').select('id').eq('internal_order_id',internalOrderId).limit(1);
+    if(linked.error)throw new ApiError('DATABASE_ERROR','ตรวจรายการนำเข้าไม่สำเร็จ',500);
+    if(imported.data?.length||linked.data?.length)throw new ApiError('IMPORT_DUPLICATE','ออเดอร์นี้มียอดจากเอกสารนำเข้าแล้ว กรุณาตรวจประวัติการนำเข้า');
     if(beforeRead.error)throw new ApiError("DATABASE_ERROR","อ่านข้อมูลการเงินเดิมไม่สำเร็จ",500);
     const before=beforeRead.data;
     const finFields={channel_id:order.channel_id,external_order_id:order.external_order_id,sale_price:sale,received_amount:received,
@@ -905,7 +914,7 @@ Deno.serve(async (req: Request) => {
       try { return response({ok:true,data:await documentImport(db,action,payload,user)},200,origin); }
       catch(e) {
         const raw=e instanceof Error?e.message:'IMPORT_ERROR';
-        const messages:Record<string,string>={FORBIDDEN:'เฉพาะผู้ดูแลระบบเท่านั้น',IMPORT_DUPLICATE:'รายการนี้เคยนำเข้าแล้ว กรุณาตรวจจับคู่ใหม่',IMPORT_STALE:'ข้อมูลออเดอร์เปลี่ยนไป กรุณาตรวจจับคู่ใหม่',FINANCE_EXISTS:'ออเดอร์นี้มียอดการเงินเดิมแล้ว ต้องตรวจยอดก่อนนำเข้า',LEGACY_OVERLAP:'มียอดสรุปเดิมในเดือนนี้ กรุณาตรวจยอดซ้ำก่อน',TRACKING_CONFLICT:'เลขพัสดุขัดแย้งกับข้อมูลเดิม',HISTORICAL_CONFIRM_REQUIRED:'กรุณายืนยันรายการย้อนหลังที่ไม่พบออเดอร์',IMPORT_REVIEW_REQUIRED:'รายการนี้ต้องตรวจสอบก่อนนำเข้า',DUPLICATE_ORDER:'เลขออเดอร์นี้ถูกใช้แล้ว',IMPORT_ROW_LIMIT:'รองรับครั้งละ 1–500 รายการ',SELECT_SHOPEE_CHANNEL:'กรุณาเลือกช่องทาง Shopee ที่เปิดใช้งาน',DUPLICATE_SOURCE_ROW:'พบรายการซ้ำในเอกสาร กรุณาตรวจไฟล์',INVALID_DATE:'วันที่ในรายงานไม่ถูกต้อง',INVALID_AMOUNT:'จำนวนเงินในรายงานไม่ถูกต้อง'};
+        const messages:Record<string,string>={FORBIDDEN:'เฉพาะผู้ดูแลระบบเท่านั้น',IMPORT_DUPLICATE:'รายการนี้เคยนำเข้าแล้ว กรุณาตรวจจับคู่ใหม่',IMPORT_STALE:'ข้อมูลออเดอร์เปลี่ยนไป กรุณาตรวจจับคู่ใหม่',FINANCE_EXISTS:'ออเดอร์นี้มียอดการเงินเดิมแล้ว ต้องตรวจยอดก่อนนำเข้า',LEGACY_OVERLAP:'มียอดสรุปเดิมในเดือนนี้ กรุณาตรวจยอดซ้ำก่อน',TRACKING_CONFLICT:'เลขพัสดุขัดแย้งกับข้อมูลเดิม',HISTORICAL_CONFIRM_REQUIRED:'กรุณายืนยันรายการย้อนหลังที่ไม่พบออเดอร์',IMPORT_REVIEW_REQUIRED:'รายการนี้ต้องตรวจสอบก่อนนำเข้า',DUPLICATE_ORDER:'เลขออเดอร์นี้ถูกใช้แล้ว',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์ Shopee อื่นแล้ว',INVALID_DETAILS:'รายละเอียดเงินในรายงานไม่ตรงกับยอดโอน กรุณาตรวจไฟล์',IMPORT_ROW_LIMIT:'รองรับครั้งละ 1–500 รายการ',SELECT_SHOPEE_CHANNEL:'กรุณาเลือกช่องทาง Shopee ที่เปิดใช้งาน',DUPLICATE_SOURCE_ROW:'พบรายการซ้ำในเอกสาร กรุณาตรวจไฟล์',INVALID_DATE:'วันที่ในรายงานไม่ถูกต้อง',INVALID_AMOUNT:'จำนวนเงินในรายงานไม่ถูกต้อง'};
         const code=/^[A-Z_]+$/.test(raw)?raw:'IMPORT_ERROR';
         return response({ok:false,error:{code,message:messages[code]||'ตรวจหรือนำเข้าเอกสารไม่สำเร็จ กรุณาลองใหม่'}},code==='FORBIDDEN'?403:400,origin);
       }
@@ -913,6 +922,14 @@ Deno.serve(async (req: Request) => {
     const writeActions = new Set(["product.save","stock.in","order.create","order.cancel","return.customer","return.supplier",
       "writeoff","transfer","adjust","admin.channel.save","admin.user.save","admin.setting.save","finance.payment.save",
       "finance.cost.save","product.price.save","pos.sale"]);
+    if (action.startsWith("finance.orders.")) {
+      try { return response({ok:true,data:await financeOrders(db,action,payload,user,(t,key)=>rows(db,t,key)),replay:false},200,origin); }
+      catch(e) {
+        const code=(e as Row)?.orderCode;
+        if(!code)throw e;
+        throw new ApiError(code,(e as Error).message,code==="FORBIDDEN"?403:code==="DATABASE_ERROR"?500:400);
+      }
+    }
     if (action.startsWith("finance.expenses.")) {
       const data=await expenseAction(db,action,payload,user);
       return response({ok:true,data,replay:false},200,origin);
