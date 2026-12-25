@@ -1422,17 +1422,19 @@
   /* ================================================================ */
   /* Dashboard                                                          */
   /* ================================================================ */
+  function isShopeeFee(category) { return String(category || '').trim().toLowerCase() === 'shopee fees'; }
+  /** รายจ่ายไม่รวมค่าธรรมเนียม Shopee เพราะ Shopee หักก่อนโอนแล้ว */
   function makeMonthTotals(year, records, expenses, legacy) {
     var byMonth = {};
-    for (var m = 1; m <= 12; m++) byMonth[year + '-' + ('0' + m).slice(-2)] = { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, netExpense: 0, expenseEntries: 0 };
+    for (var m = 1; m <= 12; m++) byMonth[year + '-' + ('0' + m).slice(-2)] = { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, expenseEntries: 0 };
     (records || []).forEach(function (r) { var k = String(r.receivedDate || '').slice(0, 7); if (byMonth[k]) {
       // ออเดอร์ทดลอง: เงินเข้ายังนับ แต่ไม่ใช่ยอดขาย
       if (!r.trial) { byMonth[k].sales += Number(r.salePrice) || 0; byMonth[k].orders++; }
       byMonth[k].income += Number(r.receivedAmount) || 0; byMonth[k].fees += Number(r.feeAmount) || 0;
     } });
-    (expenses || []).forEach(function (e) { var k = String(e.date || '').slice(0, 7); if (byMonth[k]) byMonth[k].expense += Number(e.amount) || 0; });
     (expenses || []).forEach(function (e) { var k = String(e.date || '').slice(0, 7); if (byMonth[k]) {
-      byMonth[k].expenseEntries++; if (String(e.category || '').toLowerCase() !== 'shopee fees') byMonth[k].netExpense += Number(e.amount) || 0;
+      if (isShopeeFee(e.category)) byMonth[k].fees += Number(e.amount) || 0;
+      else { byMonth[k].expense += Number(e.amount) || 0; byMonth[k].expenseEntries++; }
     } });
     (legacy || []).forEach(function (r) {
       var k = String(r.month || '').slice(0, 7), amount = Number(r.amount) || 0, count = Number(r.count) || 0;
@@ -1440,21 +1442,20 @@
       if (r.kind === 'income' && r.category === 'Actual Received') { byMonth[k].income += amount; byMonth[k].orders += count; }
       else if (r.kind === 'income' && r.category === 'Net Sales') byMonth[k].sales += amount;
       else if (r.kind === 'expense') {
-        byMonth[k].expense += amount; byMonth[k].expenseEntries += count;
-        if (String(r.category || '').toLowerCase() === 'shopee fees') byMonth[k].fees += amount;
-        else byMonth[k].netExpense += amount;
+        if (isShopeeFee(r.category)) byMonth[k].fees += amount;
+        else { byMonth[k].expense += amount; byMonth[k].expenseEntries += count; }
       }
     });
-    var total = Object.keys(byMonth).reduce(function (s, k) { ['sales', 'income', 'fees', 'orders', 'expense', 'netExpense', 'expenseEntries'].forEach(function (x) { s[x] += byMonth[k][x]; }); return s; }, { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, netExpense: 0, expenseEntries: 0 });
+    var total = Object.keys(byMonth).reduce(function (s, k) { ['sales', 'income', 'fees', 'orders', 'expense', 'expenseEntries'].forEach(function (x) { s[x] += byMonth[k][x]; }); return s; }, { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, expenseEntries: 0 });
     var byChannel = {}, byCategory = {};
     (records || []).forEach(function (r) { var key = r.channelName || r.channelId || _t('ไม่ระบุช่องทาง'); if (!byChannel[key]) byChannel[key] = { orders: 0, sales: 0, income: 0, fees: 0 };
       if (!r.trial) { byChannel[key].orders++; byChannel[key].sales += Number(r.salePrice) || 0; } byChannel[key].income += Number(r.receivedAmount) || 0; byChannel[key].fees += Number(r.feeAmount) || 0;
     });
-    (expenses || []).forEach(function (e) { var key = e.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
+    (expenses || []).forEach(function (e) { if (isShopeeFee(e.category)) return; var key = e.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
       byCategory[key].count++; byCategory[key].amount += Number(e.amount) || 0;
     });
     (legacy || []).forEach(function (r) {
-      if (r.kind !== 'expense') return;
+      if (r.kind !== 'expense' || isShopeeFee(r.category)) return;
       var key = r.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
       byCategory[key].count += Number(r.count) || 0; byCategory[key].amount += Number(r.amount) || 0;
     });
@@ -1568,7 +1569,7 @@
             el('div', { class: 'kpis' },
               moneyKpi(annual.total.income, _t('รวมรายรับ')),
               moneyKpi(annual.total.expense, _t('รวมรายจ่าย'), 'var(--danger)'),
-              moneyKpi(annual.total.income - annual.total.netExpense, _t('คงเหลือสุทธิ'))),
+              moneyKpi(annual.total.income - annual.total.expense, _t('คงเหลือสุทธิ'))),
             el('div', { class: 'small muted' }, _t('รายรับย้อนหลังมาจากยอดรวมรายเดือน ส่วนรายจ่ายมาจากยอดย้อนหลังและรายการที่บันทึกไว้ ค่าธรรมเนียม Shopee แสดงแยกเพราะหักจากยอดรับจริงแล้ว')),
             finance.records.truncated ? el('div', { class: 'banner warn' }, icon('alert'), el('div', null, _t('รายรับมีเกิน 500 รายการ แสดงยอดไม่ครบ กรุณาจำกัดช่วงรายงานก่อนสรุป'))) : null,
             el('button', { class: 'btn btn-outline btn-block', onclick: function () { go(viewAnnualSummary, { year: year }); } }, icon('chart'), _t('ดูรายเดือนทั้งปี'))));
@@ -1611,9 +1612,9 @@
           return el('tr', null, el('td', null, monthLabel(key)), el('td', { class: 'num' }, fmt(m.orders)),
             el('td', { class: 'num' }, money(m.sales)), el('td', { class: 'num' }, money(m.income)),
             el('td', { class: 'num' }, money(m.fees)), el('td', { class: 'num' }, money(m.expense)),
-            el('td', { class: 'num' }, money(m.income - m.netExpense)));
+            el('td', { class: 'num' }, money(m.income - m.expense)));
         });
-        months.push(totalRow(_t('รวมทั้งปี'), [fmt(annual.total.orders), money(annual.total.sales), money(annual.total.income), money(annual.total.fees), money(annual.total.expense), money(annual.total.income - annual.total.netExpense)]));
+        months.push(totalRow(_t('รวมทั้งปี'), [fmt(annual.total.orders), money(annual.total.sales), money(annual.total.income), money(annual.total.fees), money(annual.total.expense), money(annual.total.income - annual.total.expense)]));
         var channelRows = Object.keys(annual.byChannel).sort(function (a, b) { return annual.byChannel[b].income - annual.byChannel[a].income; }).map(function (key) {
           var c = annual.byChannel[key]; return el('tr', null, el('td', null, key), el('td', { class: 'num' }, fmt(c.orders)), el('td', { class: 'num' }, money(c.sales)), el('td', { class: 'num' }, money(c.fees)), el('td', { class: 'num' }, money(c.income)));
         });
@@ -1639,7 +1640,7 @@
           el('div', { class: 'card annual-section' }, el('h3', null, _t('รายจ่ายแยกตามหมวด')), reportTable([_t('หมวดหมู่'), _t('จำนวนรายการ'), _t('ยอดรวม')], categoryRows)),
           el('div', { class: 'card annual-section' }, el('h3', null, _t('รายละเอียดรายการจ่าย')), reportTable([_t('วันที่'), _t('หมวดหมู่'), _t('รายละเอียด / ผู้รับเงิน'), _t('จำนวนเงิน (บาท)')], expenseRows))
         ]; }
-        var net = annual.total.income - annual.total.netExpense;
+        var net = annual.total.income - annual.total.expense;
         var reportTitle = el('div', { class: 'annual-report-heading' }, el('h2', null, _t('รายงานการเงินประจำปี') + ' ' + y), el('div', { class: 'small muted' }, _t('ช่วงรายงาน') + ': ' + monthLabel(y + '-01') + ' – ' + monthLabel(y + '-12')));
         function summaryCards() { return el('div', { class: 'kpis annual-kpis' },
           el('div', { class: 'kpi' }, el('div', { class: 'v' }, money(annual.total.sales)), el('div', { class: 'k' }, _t('ยอดขายรวม (บาท)'))),
