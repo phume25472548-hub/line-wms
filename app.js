@@ -1422,16 +1422,19 @@
   /* ================================================================ */
   /* Dashboard                                                          */
   /* ================================================================ */
+  function isShopeeFee(category) { return String(category || '').trim().toLowerCase() === 'shopee fees'; }
+  /** รายจ่ายไม่รวมค่าธรรมเนียม Shopee เพราะ Shopee หักก่อนโอนแล้ว */
   function makeMonthTotals(year, records, expenses, legacy) {
     var byMonth = {};
-    for (var m = 1; m <= 12; m++) byMonth[year + '-' + ('0' + m).slice(-2)] = { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, netExpense: 0, expenseEntries: 0 };
+    for (var m = 1; m <= 12; m++) byMonth[year + '-' + ('0' + m).slice(-2)] = { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, expenseEntries: 0 };
     (records || []).forEach(function (r) { var k = String(r.receivedDate || '').slice(0, 7); if (byMonth[k]) {
-      byMonth[k].sales += Number(r.salePrice) || 0; byMonth[k].income += Number(r.receivedAmount) || 0;
-      byMonth[k].fees += Number(r.feeAmount) || 0; byMonth[k].orders++;
+      // ออเดอร์ทดลอง: เงินเข้ายังนับ แต่ไม่ใช่ยอดขาย
+      if (!r.trial) { byMonth[k].sales += Number(r.salePrice) || 0; byMonth[k].orders++; }
+      byMonth[k].income += Number(r.receivedAmount) || 0; byMonth[k].fees += Number(r.feeAmount) || 0;
     } });
-    (expenses || []).forEach(function (e) { var k = String(e.date || '').slice(0, 7); if (byMonth[k]) byMonth[k].expense += Number(e.amount) || 0; });
     (expenses || []).forEach(function (e) { var k = String(e.date || '').slice(0, 7); if (byMonth[k]) {
-      byMonth[k].expenseEntries++; if (String(e.category || '').toLowerCase() !== 'shopee fees') byMonth[k].netExpense += Number(e.amount) || 0;
+      if (isShopeeFee(e.category)) byMonth[k].fees += Number(e.amount) || 0;
+      else { byMonth[k].expense += Number(e.amount) || 0; byMonth[k].expenseEntries++; }
     } });
     (legacy || []).forEach(function (r) {
       var k = String(r.month || '').slice(0, 7), amount = Number(r.amount) || 0, count = Number(r.count) || 0;
@@ -1439,21 +1442,20 @@
       if (r.kind === 'income' && r.category === 'Actual Received') { byMonth[k].income += amount; byMonth[k].orders += count; }
       else if (r.kind === 'income' && r.category === 'Net Sales') byMonth[k].sales += amount;
       else if (r.kind === 'expense') {
-        byMonth[k].expense += amount; byMonth[k].expenseEntries += count;
-        if (String(r.category || '').toLowerCase() === 'shopee fees') byMonth[k].fees += amount;
-        else byMonth[k].netExpense += amount;
+        if (isShopeeFee(r.category)) byMonth[k].fees += amount;
+        else { byMonth[k].expense += amount; byMonth[k].expenseEntries += count; }
       }
     });
-    var total = Object.keys(byMonth).reduce(function (s, k) { ['sales', 'income', 'fees', 'orders', 'expense', 'netExpense', 'expenseEntries'].forEach(function (x) { s[x] += byMonth[k][x]; }); return s; }, { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, netExpense: 0, expenseEntries: 0 });
+    var total = Object.keys(byMonth).reduce(function (s, k) { ['sales', 'income', 'fees', 'orders', 'expense', 'expenseEntries'].forEach(function (x) { s[x] += byMonth[k][x]; }); return s; }, { sales: 0, income: 0, fees: 0, orders: 0, expense: 0, expenseEntries: 0 });
     var byChannel = {}, byCategory = {};
     (records || []).forEach(function (r) { var key = r.channelName || r.channelId || _t('ไม่ระบุช่องทาง'); if (!byChannel[key]) byChannel[key] = { orders: 0, sales: 0, income: 0, fees: 0 };
-      byChannel[key].orders++; byChannel[key].sales += Number(r.salePrice) || 0; byChannel[key].income += Number(r.receivedAmount) || 0; byChannel[key].fees += Number(r.feeAmount) || 0;
+      if (!r.trial) { byChannel[key].orders++; byChannel[key].sales += Number(r.salePrice) || 0; } byChannel[key].income += Number(r.receivedAmount) || 0; byChannel[key].fees += Number(r.feeAmount) || 0;
     });
-    (expenses || []).forEach(function (e) { var key = e.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
+    (expenses || []).forEach(function (e) { if (isShopeeFee(e.category)) return; var key = e.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
       byCategory[key].count++; byCategory[key].amount += Number(e.amount) || 0;
     });
     (legacy || []).forEach(function (r) {
-      if (r.kind !== 'expense') return;
+      if (r.kind !== 'expense' || isShopeeFee(r.category)) return;
       var key = r.category || _t('ไม่ระบุหมวดหมู่'); if (!byCategory[key]) byCategory[key] = { count: 0, amount: 0 };
       byCategory[key].count += Number(r.count) || 0; byCategory[key].amount += Number(r.amount) || 0;
     });
@@ -1567,7 +1569,7 @@
             el('div', { class: 'kpis' },
               moneyKpi(annual.total.income, _t('รวมรายรับ')),
               moneyKpi(annual.total.expense, _t('รวมรายจ่าย'), 'var(--danger)'),
-              moneyKpi(annual.total.income - annual.total.netExpense, _t('คงเหลือสุทธิ'))),
+              moneyKpi(annual.total.income - annual.total.expense, _t('คงเหลือสุทธิ'))),
             el('div', { class: 'small muted' }, _t('รายรับย้อนหลังมาจากยอดรวมรายเดือน ส่วนรายจ่ายมาจากยอดย้อนหลังและรายการที่บันทึกไว้ ค่าธรรมเนียม Shopee แสดงแยกเพราะหักจากยอดรับจริงแล้ว')),
             finance.records.truncated ? el('div', { class: 'banner warn' }, icon('alert'), el('div', null, _t('รายรับมีเกิน 500 รายการ แสดงยอดไม่ครบ กรุณาจำกัดช่วงรายงานก่อนสรุป'))) : null,
             el('button', { class: 'btn btn-outline btn-block', onclick: function () { go(viewAnnualSummary, { year: year }); } }, icon('chart'), _t('ดูรายเดือนทั้งปี'))));
@@ -1610,9 +1612,9 @@
           return el('tr', null, el('td', null, monthLabel(key)), el('td', { class: 'num' }, fmt(m.orders)),
             el('td', { class: 'num' }, money(m.sales)), el('td', { class: 'num' }, money(m.income)),
             el('td', { class: 'num' }, money(m.fees)), el('td', { class: 'num' }, money(m.expense)),
-            el('td', { class: 'num' }, money(m.income - m.netExpense)));
+            el('td', { class: 'num' }, money(m.income - m.expense)));
         });
-        months.push(totalRow(_t('รวมทั้งปี'), [fmt(annual.total.orders), money(annual.total.sales), money(annual.total.income), money(annual.total.fees), money(annual.total.expense), money(annual.total.income - annual.total.netExpense)]));
+        months.push(totalRow(_t('รวมทั้งปี'), [fmt(annual.total.orders), money(annual.total.sales), money(annual.total.income), money(annual.total.fees), money(annual.total.expense), money(annual.total.income - annual.total.expense)]));
         var channelRows = Object.keys(annual.byChannel).sort(function (a, b) { return annual.byChannel[b].income - annual.byChannel[a].income; }).map(function (key) {
           var c = annual.byChannel[key]; return el('tr', null, el('td', null, key), el('td', { class: 'num' }, fmt(c.orders)), el('td', { class: 'num' }, money(c.sales)), el('td', { class: 'num' }, money(c.fees)), el('td', { class: 'num' }, money(c.income)));
         });
@@ -1621,13 +1623,13 @@
           var c = annual.byCategory[key]; return el('tr', null, el('td', null, _t(key)), el('td', { class: 'num' }, fmt(c.count)), el('td', { class: 'num' }, money(c.amount)));
         });
         categoryRows.push(totalRow(_t('รวมรายจ่าย'), [fmt(annual.total.expenseEntries), money(annual.total.expense)]));
-        var expenseRows = res[1].items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); }).map(function (e) {
+        var expenseRows = res[1].items.filter(function (e) { return !isShopeeFee(e.category); }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); }).map(function (e) {
           return el('tr', null, el('td', null, e.date || '—'), el('td', null, _t(e.category || 'ไม่ระบุหมวดหมู่')),
             el('td', null, [e.description || '—', e.vendor || ''].filter(Boolean).join(' · ')), el('td', { class: 'num' }, money(e.amount)));
         });
-        res[2].items.filter(function (r) { return r.kind === 'expense'; }).forEach(function (r) {
+        res[2].items.filter(function (r) { return r.kind === 'expense' && !isShopeeFee(r.category); }).forEach(function (r) {
           expenseRows.push(el('tr', null, el('td', null, r.month || '—'), el('td', null, _t(r.category || 'ไม่ระบุหมวดหมู่')),
-            el('td', null, _t('ยอดรวมย้อนหลังจาก ZEONWON') + ' · ' + fmt(r.count) + ' ' + _t('รายการ')),
+            el('td', null, r.channelName ? r.channelName + ' · ' + (r.source || '') : _t('ยอดรวมย้อนหลังจาก ZEONWON') + ' · ' + fmt(r.count) + ' ' + _t('รายการ')),
             el('td', { class: 'num' }, money(r.amount))));
         });
         expenseRows.sort(function (a, b) { return String(a.firstChild && a.firstChild.textContent || '').localeCompare(String(b.firstChild && b.firstChild.textContent || '')); });
@@ -1638,7 +1640,7 @@
           el('div', { class: 'card annual-section' }, el('h3', null, _t('รายจ่ายแยกตามหมวด')), reportTable([_t('หมวดหมู่'), _t('จำนวนรายการ'), _t('ยอดรวม')], categoryRows)),
           el('div', { class: 'card annual-section' }, el('h3', null, _t('รายละเอียดรายการจ่าย')), reportTable([_t('วันที่'), _t('หมวดหมู่'), _t('รายละเอียด / ผู้รับเงิน'), _t('จำนวนเงิน (บาท)')], expenseRows))
         ]; }
-        var net = annual.total.income - annual.total.netExpense;
+        var net = annual.total.income - annual.total.expense;
         var reportTitle = el('div', { class: 'annual-report-heading' }, el('h2', null, _t('รายงานการเงินประจำปี') + ' ' + y), el('div', { class: 'small muted' }, _t('ช่วงรายงาน') + ': ' + monthLabel(y + '-01') + ' – ' + monthLabel(y + '-12')));
         function summaryCards() { return el('div', { class: 'kpis annual-kpis' },
           el('div', { class: 'kpi' }, el('div', { class: 'v' }, money(annual.total.sales)), el('div', { class: 'k' }, _t('ยอดขายรวม (บาท)'))),
@@ -1646,7 +1648,7 @@
           el('div', { class: 'kpi' }, el('div', { class: 'v' }, money(annual.total.fees)), el('div', { class: 'k' }, _t('ค่าธรรมเนียมรวม (บาท)'))),
           el('div', { class: 'kpi' }, el('div', { class: 'v', style: 'color:var(--danger)' }, money(annual.total.expense)), el('div', { class: 'k' }, _t('รายจ่ายรวม (บาท)'))),
           el('div', { class: 'kpi' }, el('div', { class: 'v' }, money(net)), el('div', { class: 'k' }, _t('เงินรับหลังหักรายจ่ายที่บันทึก (บาท)')))); }
-        var basis = _t('ยอดย้อนหลังรวมจาก ZEONWON และเอกสาร Shopee ที่ยืนยันนำเข้าแล้ว ยอดขายจากเอกสารอิงวันที่สั่งซื้อ ยอดรับจริงอิงวันที่โอนและหักค่าธรรมเนียมแล้ว จึงไม่หักค่าธรรมเนียมซ้ำ ยอดสุทธิไม่ใช่กำไรทางบัญชี');
+        var basis = _t('ยอดย้อนหลังรวมจาก ZEONWON และเอกสาร Shopee ที่ยืนยันนำเข้าแล้ว ยอดขายจากเอกสารอิงวันที่สั่งซื้อ ยอดรับจริงอิงวันที่โอนและหักค่าธรรมเนียมแล้ว จึงไม่หักค่าธรรมเนียมซ้ำ ยอดสุทธิไม่ใช่กำไรทางบัญชี') + ' ' + _t('ออเดอร์ทดลองไม่นับเป็นยอดขาย เงินที่ได้กลับอยู่ในรายรับ และเงินที่ร้านจ่ายอยู่ในรายจ่าย');
         append(out, [
           reportTitle,
           el('div', { class: 'row annual-report-actions' }, el('div', { class: 'small muted grow' }, basis),
@@ -1798,34 +1800,20 @@
     });
   }
 
-  /** หน้ารวมเมนูการเงิน */
-  function viewFinance(app) {
-    var out = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
-    page(app, _t('การเงิน'), [
-      el('div', { class: 'banner info' }, icon('shield'), el('div', null, _t('เมนูนี้เห็นเฉพาะผู้ดูแลระบบ พนักงานไม่เห็นต้นทุนและกำไร'))),
-      out
-    ]);
-    append(out, loadingBox());
-    Api.read('finance.summary', {}).then(function (d) {
-      clear(out);
-      function big(n, label, sub, color, onclick) {
-        return el('button', { class: 'list-btn fin-big', onclick: onclick },
-          el('div', { class: 'fin-num', style: 'color:' + color }, fmt(n)),
-          el('div', { class: 'grow' }, el('div', { style: 'font-weight:600' }, label), el('div', { class: 'small muted' }, sub)),
-          icon('chev'));
-      }
-      append(out, [
-        big(d.pendingCount, _t('ออเดอร์รอบันทึกยอดเงิน'), _t('ส่งของแล้ว ยังไม่ได้กรอกเงินที่ได้รับ'), d.pendingCount ? 'var(--warn)' : 'var(--ink-3)', function () { go(viewFinPending); }),
-        big(d.missingCostCount, _t('สินค้ายังไม่มีต้นทุน'), _t('จากสินค้าที่ใช้งาน ') + fmt(d.activeProductCount) + _t(' รายการ'), d.missingCostCount ? 'var(--danger)' : 'var(--ink-3)', function () { go(viewFinCosts, { onlyMissing: true }); }),
-        big(d.recordedCount, _t('กำไรต่อออเดอร์'), d.lossCount ? _t('ขาดทุน ') + fmt(d.lossCount) + _t(' ออเดอร์') : _t('ออเดอร์ที่บันทึกยอดเงินแล้ว'), 'var(--brand-dark)', function () { go(viewFinRecords); }),
-        el('button', { class: 'list-btn fin-big', onclick: function () { go(viewFinCosts, {}); } },
-          el('div', { class: 'fin-num' }, el('div', { class: 'ic c-blue fin-ic' }, icon('coin'))),
-          el('div', { class: 'grow' }, el('div', { style: 'font-weight:600' }, _t('ต้นทุนสินค้า')), el('div', { class: 'small muted' }, _t('กรอก/แก้ต้นทุนต่อชิ้นของสินค้าทุกตัว'))),
-          icon('chev')),
-        el('div', { class: 'card' }, el('h3', null, _t('บันทึกล่าสุด')),
-          d.recent.length ? d.recent.map(finRecordRow) : el('div', { class: 'empty' }, _t('ยังไม่มีการบันทึกยอดเงิน')))
-      ]);
-    }).catch(function (e) { clear(out); append(out, errorBox(e)); });
+  /** เมนูการเงิน: ตารางออเดอร์ทั้งหมด (finance-orders.js) */
+  function viewFinance(app, st) {
+    st = st || {};
+    stack[stack.length - 1][1] = st;
+    var costs = el('button', { class: 'btn btn-outline', onclick: function () { go(viewFinCosts, {}); } }, icon('coin'), _t('ต้นทุนสินค้า'));
+    var root = page(app, _t('การเงิน'), el('div', { class: 'row fo-top' }, el('div', { class: 'grow small muted' }, _t('กดที่ออเดอร์เพื่อดูที่มาของเงินและแก้ไข เห็นเฉพาะผู้ดูแลระบบ')), costs));
+    root.classList.add('page-wide');
+    window.WmsFinanceOrders.mount(root, {
+      el: el, append: append, clear: clear, icon: icon, money: money, fmt: fmt, parseMoney: parseMoney, monthLabel: monthLabel, sheet: sheet, confirm: confirmSheet,
+      toast: toast, showError: showError, busy: function () { busy(_t('กำลังบันทึก… ห้ามปิดหน้าจอ')); }, unbusy: unbusy, loadingBox: loadingBox, errorBox: errorBox,
+      read: Api.read, channels: State.channels, today: function () { return todayStr(0); },
+      openPayment: function (id) { go(viewFinPayment, { internalOrderId: id }); },
+      openCosts: function () { go(viewFinCosts, { onlyMissing: true }); }
+    }, st);
   }
 
   function finRecordRow(r) {
@@ -1836,53 +1824,6 @@
       el('div', { class: 'right' },
         el('div', { style: 'font-weight:700;color:' + profitColor(r.profit) }, (r.profit > 0 ? '+' : '') + money(r.profit)),
         el('div', { class: 'small muted' }, money(r.marginPct) + _t('% · รับ ') + money(r.receivedAmount))));
-  }
-
-  function channelChips(cur, onPick) {
-    var opts = [['', _t('ทุกช่องทาง')]].concat(State.channels.map(function (c) { return [c.channelId, c.name]; }));
-    return el('div', { class: 'tabs' }, opts.map(function (o) {
-      return el('button', { class: 'chip' + (cur === o[0] ? ' on' : ''), onclick: function () { onPick(o[0]); } }, o[1]);
-    }));
-  }
-
-  /** ออเดอร์รอบันทึกยอดเงิน */
-  function viewFinPending(app, st) {
-    st = st || { channelId: '', q: '' };
-    var out = el('div', { style: 'display:flex;flex-direction:column;gap:10px' });
-    var bar = scanBar({
-      title: _t('สแกนเลขออเดอร์'), placeholder: _t('ค้นหา/สแกนเลขออเดอร์'),
-      onCode: function (v) { load(v, true); }
-    });
-    page(app, _t('รอบันทึกยอดเงิน'), [
-      channelChips(st.channelId, function (c) { replaceTop(viewFinPending, { channelId: c, q: '' }); }),
-      bar,
-      el('div', { class: 'hint' }, _t('แตะออเดอร์เพื่อกรอก "ราคาที่ลูกค้าจ่าย" และ "เงินที่ได้รับจริง"')),
-      out
-    ]);
-    function load(q, auto) {
-      st.q = q || '';
-      clear(out); append(out, loadingBox());
-      Api.read('finance.pending', { channelId: st.channelId, q: st.q }).then(function (d) {
-        clear(out);
-        if (auto && d.items.length === 1) { beep(true); go(viewFinPayment, { internalOrderId: d.items[0].internalOrderId }); return; }
-        if (st.q) append(out, el('div', { class: 'row' }, el('div', { class: 'grow small muted' }, _t('ผลค้นหา "') + st.q + '" — ' + fmt(d.total) + _t(' ออเดอร์')),
-          el('button', { class: 'chip', onclick: function () { load(''); } }, _t('ล้างค้นหา'))));
-        if (!d.items.length) {
-          append(out, el('div', { class: 'card empty' }, st.q ? _t('ไม่พบออเดอร์นี้ในรายการรอบันทึก (อาจบันทึกยอดเงินไปแล้ว ดูได้ที่ "กำไรต่อออเดอร์")') : _t('ไม่มีออเดอร์รอบันทึกยอดเงิน')));
-          return;
-        }
-        if (!st.q) append(out, el('div', { class: 'small muted' }, _t('ทั้งหมด ') + fmt(d.total) + _t(' ออเดอร์ (ล่าสุดอยู่บนสุด)')));
-        append(out, d.items.map(function (o) {
-          return el('button', { class: 'list-btn', onclick: function () { go(viewFinPayment, { internalOrderId: o.internalOrderId }); } },
-            el('div', { class: 'grow' },
-              el('div', { class: 'mono', style: 'font-weight:600;word-break:break-all' }, o.orderNo),
-              el('div', { class: 'small muted' }, o.channelName + ' · ' + fmt(o.totalQty) + _t(' ชิ้น · ส่ง ') + String(o.createdAt).substring(0, 16))),
-            el('span', { class: 'badge ' + (o.days > 14 ? 'c-red' : o.days > 7 ? 'c-amber' : 'c-gray') }, o.days === 0 ? _t('วันนี้') : o.days + _t(' วัน')));
-        }));
-        if (d.truncated) append(out, el('div', { class: 'hint' }, _t('แสดง ') + d.items.length + _t(' ออเดอร์ล่าสุด — ค้นหาด้วยเลขออเดอร์เพื่อหาออเดอร์เก่า')));
-      }).catch(function (e) { clear(out); append(out, errorBox(e)); });
-    }
-    load(st.q);
   }
 
   /** กรอกยอดเงินของ 1 ออเดอร์ (ใช้ทั้งบันทึกใหม่และแก้ไข) */
@@ -2044,37 +1985,8 @@
           el('div', null, money(r.marginPct) + _t('% ของราคาขาย'))))
     ], [
       el('button', { class: 'btn btn-outline', style: 'flex:1', onclick: function () { stack = stack.slice(0, 2); render(); } }, _t('เมนูการเงิน')),
-      el('button', { class: 'btn btn-primary', style: 'flex:2', onclick: function () { stack = stack.slice(0, 2); go(viewFinPending); } }, _t('ออเดอร์ถัดไป'))
+      el('button', { class: 'btn btn-primary', style: 'flex:2', onclick: function () { stack = [stack[0], [viewFinance, { status: 'wait' }]]; render(); } }, _t('ออเดอร์ถัดไป'))
     ]);
-  }
-
-  /** กำไรต่อออเดอร์ (รายการที่บันทึกแล้ว) */
-  function viewFinRecords(app, st) {
-    st = st || { channelId: '', q: '', onlyLoss: false, from: '', to: '' };
-    var out = el('div', { style: 'display:flex;flex-direction:column;gap:10px' });
-    var q = el('input', { class: 'input mono', placeholder: _t('ค้นหาเลขออเดอร์'), value: st.q, autocapitalize: 'characters', enterkeyhint: 'search' });
-    var from = el('input', { class: 'input', type: 'date', value: st.from });
-    var to = el('input', { class: 'input', type: 'date', value: st.to });
-    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
-    function apply() { replaceTop(viewFinRecords, { channelId: st.channelId, q: q.value.trim(), onlyLoss: st.onlyLoss, from: from.value, to: to.value }); }
-    page(app, _t('กำไรต่อออเดอร์'), [
-      channelChips(st.channelId, function (c) { st.channelId = c; apply(); }),
-      el('div', { class: 'card', style: 'display:flex;flex-direction:column;gap:10px' },
-        q,
-        el('div', { class: 'row' }, el('div', { class: 'field grow' }, el('label', null, _t('รับเงินตั้งแต่')), from), el('div', { class: 'field grow' }, el('label', null, _t('ถึง')), to)),
-        el('div', { class: 'row' },
-          el('button', { class: 'chip' + (st.onlyLoss ? ' on' : ''), onclick: function () { st.onlyLoss = !st.onlyLoss; apply(); } }, _t('เฉพาะออเดอร์ขาดทุน')),
-          el('div', { class: 'grow' }),
-          el('button', { class: 'btn btn-primary', style: 'min-height:44px', onclick: apply }, icon('search'), _t('ค้นหา')))),
-      out
-    ]);
-    append(out, loadingBox());
-    Api.read('finance.records', { channelId: st.channelId, q: st.q, onlyLoss: st.onlyLoss, dateFrom: st.from, dateTo: st.to }).then(function (d) {
-      clear(out);
-      append(out, el('div', { class: 'small muted' }, _t('พบ ') + fmt(d.total) + _t(' ออเดอร์ · แตะเพื่อดูหรือแก้ไข')));
-      append(out, el('div', { class: 'card' }, d.items.length ? d.items.map(finRecordRow) : el('div', { class: 'empty' }, _t('ไม่พบรายการ'))));
-      if (d.truncated) append(out, el('div', { class: 'hint' }, _t('แสดง ') + d.items.length + _t(' รายการล่าสุด — ใช้ตัวกรองเพื่อจำกัดผล')));
-    }).catch(function (e) { clear(out); append(out, errorBox(e)); });
   }
 
   /** ต้นทุนสินค้า */

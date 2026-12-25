@@ -36,6 +36,8 @@
           g.trackingNo = t;
         }
         g.value += amount(r[index(adjustment?'ยอดที่ปรับปรุง':income ? 'จำนวนเงินทั้งหมดที่โอนแล้ว (฿)' : 'ราคาขายสุทธิ')]); g.lines++;
+        if(type==='income')g.details=incomeDetails(headers,r,g.value);
+        if(type==='orders'&&index('สถานะการสั่งซื้อ')>=0){var shopeeStatus=String(r[index('สถานะการสั่งซื้อ')]||'').trim();g.details={shopeeStatus:shopeeStatus.slice(0,80),cancelled:shopeeStatus==='ยกเลิกแล้ว'};}
         if(income)g.fees=['ค่าคอมมิชชั่น AMS','ค่าคอมมิชชั่น','ค่าบริการ','ค่าธรรมเนียมโครงสร้างพื้นฐานแพลตฟอร์ม','ค่าธรรมเนียม ของโปรแกรมประหยัดค่าจัดส่ง','ค่าธุรกรรมการชำระเงิน','ค่าธรรมเนียมเติมเงินโฆษณาจากเงิน Escrow'].reduce(function(sum,k){return sum+(index(k)>=0?Math.abs(amount(r[index(k)]||0)):0);},0);
       });
       Object.keys(groups).forEach(function (key) { groups[key].value=Math.round(groups[key].value*100)/100; groups[key].fees=Math.round(groups[key].fees*100)/100; result.push(groups[key]); });
@@ -43,9 +45,28 @@
     if (!result.length) throw new Error('ไม่พบตารางออเดอร์หรือรายรับ Shopee ที่รองรับ');
     return result;
   }
+  /** แยกคอลัมน์เงินของรายงานรายรับ ผลรวมทุกส่วนต้องเท่ากับยอดโอน ไม่เท่า = ไม่เก็บรายละเอียด */
+  var GROUPS = {
+    goods: ['สินค้าราคาปกติ'], sellerDiscount: ['ส่วนลดสินค้าจากผู้ขาย'], refund: ['จำนวนเงินที่ทำการคืนให้ผู้ซื้อ'],
+    voucher: ['โค้ดส่วนลดที่ออกโดยผู้ขาย','โค้ดส่วนลดร่วมที่ออกโดยผู้ขาย','Coins Cashback ที่สนับสนุนโดยผู้ขาย','Coins Cashback ร่วมที่สนับสนุนโดยผู้ขาย'],
+    shipping: ['ค่าจัดส่งที่ชำระโดยผู้ซื้อ','ค่าจัดส่งสินค้าที่ออกโดย Shopee','ค่าจัดส่งที่ Shopee ชำระโดยชื่อของคุณ','ค่าจัดส่งสินค้าคืน','ค่าจัดส่งสินค้าคืนผู้ขาย','โปรแกรมประหยัดค่าจัดส่งคืนสินค้า'],
+    fees: ['ค่าคอมมิชชั่น AMS','ค่าคอมมิชชั่น','ค่าบริการ','ค่าธรรมเนียมโครงสร้างพื้นฐานแพลตฟอร์ม','ค่าธรรมเนียม ของโปรแกรมประหยัดค่าจัดส่ง','ค่าธุรกรรมการชำระเงิน','ค่าธรรมเนียมเติมเงินโฆษณาจากเงิน Escrow']
+  };
+  function incomeDetails(headers, row, net) {
+    var from = headers.indexOf('สินค้าราคาปกติ'), to = headers.indexOf('จำนวนเงินทั้งหมดที่โอนแล้ว (฿)');
+    if (from < 0 || to < from) return null;
+    var out = {goods:0,sellerDiscount:0,refund:0,voucher:0,shipping:0,fees:0,other:0}, total = 0;
+    for (var i = from; i < to; i++) {
+      var v = row[i] === '' || row[i] == null ? 0 : amount(row[i]), key = 'other';
+      Object.keys(GROUPS).forEach(function (k) { if (GROUPS[k].indexOf(headers[i]) >= 0) key = k; });
+      out[key] += v; total += v;
+    }
+    Object.keys(out).forEach(function (k) { out[k] = Math.round(out[k] * 100) / 100; });
+    return Math.abs(total - net) < 0.01 ? out : null;
+  }
   function mount(root, api) {
     var data = [], revision = 0, batchId=null;
-    var labels={MATCHED:'เลขออเดอร์ตรงกัน',TRACKING_CANDIDATE:'อาจกรอกเลขพัสดุแทนเลขออเดอร์',NOT_FOUND:'ไม่พบออเดอร์',AMBIGUOUS:'พบหลายออเดอร์ ต้องตรวจ',CANCELLED:'ออเดอร์ถูกยกเลิก',DUPLICATE:'เคยนำเข้าแล้ว',FINANCE_EXISTS:'มีการเงินเดิมแล้ว ต้องตรวจ',LEGACY_OVERLAP:'มียอดสรุปเดือนนี้แล้ว ต้องตรวจ',TRACKING_CONFLICT:'เลขพัสดุไม่ตรงข้อมูลเดิม'};
+    var labels={LINKED:'ผูกไว้แล้วในเมนูการเงิน',DETAIL_UPDATE:'เคยนำเข้าแล้ว เติมรายละเอียดได้ (ยอดไม่เปลี่ยน)',LINK_CONFLICT:'ออเดอร์ WMS นี้ผูกกับออเดอร์อื่นแล้ว',MATCHED:'เลขออเดอร์ตรงกัน',TRACKING_CANDIDATE:'อาจกรอกเลขพัสดุแทนเลขออเดอร์',NOT_FOUND:'ไม่พบออเดอร์',AMBIGUOUS:'พบหลายออเดอร์ ต้องตรวจ',CANCELLED:'ออเดอร์ถูกยกเลิก',DUPLICATE:'เคยนำเข้าแล้ว',FINANCE_EXISTS:'มีการเงินเดิมแล้ว ต้องตรวจ',LEGACY_OVERLAP:'มียอดสรุปเดือนนี้แล้ว ต้องตรวจ',TRACKING_CONFLICT:'เลขพัสดุไม่ตรงข้อมูลเดิม'};
     var card = node('div'); card.className = 'card';
     card.appendChild(node('h2', '1. เลือกเอกสาร Shopee'));
     card.appendChild(node('p', 'เลือกไฟล์ออเดอร์และรายรับพร้อมกันได้ เลขออเดอร์ใช้จับคู่ ยอดขายอิงวันที่สั่งซื้อ ยอดรับสุทธิอิงวันที่โอน เลือกเฉพาะรายการที่ตรวจแล้วก่อนยืนยัน'));
@@ -63,10 +84,12 @@
         if(detail.review){data=detail.review;batchId=detail.batchId;channel.value=detail.channelId;data.forEach(function(r){r.selected=false;});draw();updateConfirm();check.disabled=false;message.textContent='เปิดรายการรอตรวจแล้ว ระบบจะตรวจยอดซ้ำอีกครั้งตอนยืนยัน';button.disabled=false;return;}
         var box=node('div');detail.items.forEach(function(r){box.appendChild(node('p',r.event_date+' · '+r.external_order_id+' · '+r.kind+' · '+Number(r.amount).toFixed(2)+' บาท · '+r.source_name+' · '+(r.internal_order_id?'ผูกออเดอร์ '+r.internal_order_id:'ยอดย้อนหลัง ไม่ผูกออเดอร์')));});row.appendChild(box);}catch(e){message.textContent=e.message;button.disabled=false;}};row.appendChild(button);history.appendChild(row);
     });}).catch(function(e){history.textContent=e.message;});} loadHistory();
-    function selectable(r){return ['MATCHED','TRACKING_CANDIDATE','NOT_FOUND'].indexOf(r.status)>=0;}
+    function selectable(r){return ['MATCHED','TRACKING_CANDIDATE','NOT_FOUND','LINKED','DETAIL_UPDATE'].indexOf(r.status)>=0;}
     function updateConfirm(){confirm.disabled=!batchId||!data.some(function(r){return r.selected;});}
     function draw() {
       output.replaceChildren();
+      var refill=data.filter(function(r){return batchId&&r.status==='DETAIL_UPDATE';});
+      if(refill.length){var fill=node('button','เลือกรายการเติมรายละเอียดทั้งหมด ('+refill.length+')');fill.className='btn btn-outline btn-block';fill.onclick=function(){refill.forEach(function(r){r.selected=true;});draw();updateConfirm();};output.appendChild(fill);}
       ['orders', 'income','adjustment'].forEach(function (type) {
         var list = data.filter(function (r) { return r.type === type; }); if (!list.length) return;
         var c = node('div'); c.className = 'card';
@@ -77,7 +100,7 @@
         list.forEach(function (r) { var tr=node('tr'),td=node('td'),box=node('input'); box.type='checkbox';box.checked=!!r.selected;box.disabled=!batchId||!selectable(r);box.setAttribute('aria-label','เลือก '+r.orderNo+' '+type);
           box.onchange=function(){if(box.checked&&r.status==='TRACKING_CANDIDATE'&&!window.confirm('ยืนยันแก้เลขออเดอร์เดิม '+r.existingOrderNo+' เป็น '+r.orderNo+' และเก็บเลขเดิมเป็นเลขพัสดุเมื่อบันทึก?')){box.checked=false;return;}
             if(box.checked&&r.status==='NOT_FOUND'&&!window.confirm('ยืนยันนำเข้าเป็นยอดย้อนหลังที่ยังไม่ผูกออเดอร์ โดยไม่มีการตัดสต็อก?')){box.checked=false;return;}r.selected=box.checked;updateConfirm();}; td.appendChild(box);tr.appendChild(td);
-          [r.date,r.orderNo,r.trackingNo||'—',r.value.toFixed(2),(labels[r.status]||'รอตรวจ')+(r.existingFinance?' · รับเดิม '+Number(r.existingFinance.received_amount).toFixed(2):'')].forEach(function(v){tr.appendChild(node('td',v));});table.appendChild(tr);
+          [r.date,r.orderNo,r.trackingNo||'—',r.value.toFixed(2),(labels[r.status]||'รอตรวจ')+(r.details&&r.details.cancelled?' · ยกเลิกใน Shopee ไม่นับเป็นยอดขาย':'')+(r.existingFinance?' · รับเดิม '+Number(r.existingFinance.received_amount).toFixed(2):'')].forEach(function(v){tr.appendChild(node('td',v));});table.appendChild(tr);
         });
         wrap.appendChild(table); c.appendChild(wrap); output.appendChild(c);
       });
@@ -113,10 +136,10 @@
     confirm.onclick=async function(){
       var selected=data.map(function(r,i){return r.selected?{index:i,correctNumber:r.status==='TRACKING_CANDIDATE',historical:r.status==='NOT_FOUND'}:null;}).filter(Boolean);
       if(!selected.length||!batchId)return;
-      var totals={orders:0,income:0,adjustment:0};data.forEach(function(r){if(r.selected)totals[r.type]+=r.value;});
-      if(!window.confirm('ยืนยัน '+selected.length+' รายการ\nยอดขาย '+totals.orders.toFixed(2)+'\nรับสุทธิ '+totals.income.toFixed(2)+'\nปรับปรุง '+totals.adjustment.toFixed(2)+' บาท\nรายการที่ไม่ได้เลือกจะไม่ถูกนำเข้า'))return;
+      var totals={orders:0,income:0,adjustment:0},refills=0;data.forEach(function(r){if(!r.selected)return;if(r.status==='DETAIL_UPDATE')refills++;else if(!(r.details&&r.details.cancelled))totals[r.type]+=r.value;});
+      if(!window.confirm('ยืนยัน '+selected.length+' รายการ\nยอดขาย '+totals.orders.toFixed(2)+'\nรับสุทธิ '+totals.income.toFixed(2)+'\nปรับปรุง '+totals.adjustment.toFixed(2)+' บาท'+(refills?'\nเติมรายละเอียด '+refills+' รายการ (ยอดไม่เปลี่ยน)':'')+'\nรายการที่ไม่ได้เลือกจะไม่ถูกนำเข้า'))return;
       confirm.disabled=true;check.disabled=true;file.disabled=true;channel.disabled=true;output.inert=true;history.inert=true;
-      try{var result=await api.read('documents.commit',{batchId:batchId,choices:selected});message.textContent='บันทึกแล้ว '+result.count+' รายการ แก้เลขออเดอร์ '+result.corrections+' รายการ ดูยอดได้ในสรุปรายปี';batchId=null;data.forEach(function(r){r.selected=false;});draw();loadHistory();}
+      try{var result=await api.read('documents.commit',{batchId:batchId,choices:selected});message.textContent='บันทึกแล้ว '+result.count+' รายการ แก้เลขออเดอร์ '+result.corrections+' รายการ ดูรายออเดอร์ได้ในเมนูการเงิน และยอดรวมในสรุปรายปี';batchId=null;data.forEach(function(r){r.selected=false;});draw();loadHistory();}
       catch(e){message.textContent=e.message+' สามารถลองยืนยันรอบเดิมอีกครั้งได้ ระบบป้องกันยอดซ้ำ';}
       finally{check.disabled=false;file.disabled=false;channel.disabled=false;output.inert=false;history.inert=false;updateConfirm();}
     };
